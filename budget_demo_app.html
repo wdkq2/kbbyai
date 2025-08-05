@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Budget AI Coach Demo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 2rem;
+        }
+        h1 {
+            color: #333;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 1rem;
+        }
+        th, td {
+            border: 1px solid #ccc;
+            padding: 0.5rem;
+            text-align: center;
+        }
+        th {
+            background-color: #f5f5f5;
+        }
+        #chart-container {
+            width: 100%;
+            height: 400px;
+            margin-top: 2rem;
+        }
+        .narrative {
+            background: #fafafa;
+            border: 1px solid #ddd;
+            padding: 1rem;
+            margin-top: 1rem;
+            white-space: pre-line;
+        }
+        button {
+            margin-right: 1rem;
+            padding: 0.5rem 1rem;
+        }
+    </style>
+</head>
+<body>
+    <h1>Smart Budget AI Coach 데모</h1>
+    <p>개인 재무 데이터를 업로드하거나 샘플 데이터를 불러와 평균 저축률, 부채 비율, 지출 구조 등을 분석합니다.</p>
+    <div>
+        <input type="file" id="csvFileInput" accept=".csv" />
+        <button id="loadSampleBtn">샘플 데이터 로드</button>
+    </div>
+    <div id="results"></div>
+    <div id="chart-container">
+        <canvas id="expenseChart"></canvas>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+        const sampleCsv = `user_id,year,month,income,rent,utilities,insurance,food,transport,entertainment,misc,debt_payment,credit_card_balance,loan_balance\n` +
+            `Alice,2025,1,4000,800,200,150,500,150,300,150,400,6000,15000\n` +
+            `Alice,2025,2,4100,800,210,150,520,160,320,170,400,5800,14800\n` +
+            `Alice,2025,3,4200,800,220,150,530,170,310,160,400,5600,14600\n` +
+            `Bob,2025,1,3500,700,180,120,450,120,250,130,300,4500,10000\n` +
+            `Bob,2025,2,3600,700,190,120,460,130,260,140,300,4300,9800\n` +
+            `Bob,2025,3,3550,700,185,120,455,125,255,135,300,4200,9600\n` +
+            `Charlie,2025,1,5000,1000,250,180,700,200,400,200,600,8000,20000\n` +
+            `Charlie,2025,2,5100,1000,260,180,720,210,420,210,600,7900,19800\n` +
+            `Charlie,2025,3,5200,1000,270,180,730,220,410,220,600,7800,19600`;
+
+        document.getElementById('loadSampleBtn').addEventListener('click', () => {
+            parseAndDisplayCSV(sampleCsv);
+        });
+        document.getElementById('csvFileInput').addEventListener('change', event => {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = e => parseAndDisplayCSV(e.target.result);
+            reader.readAsText(file);
+        });
+
+        function parseAndDisplayCSV(csvString) {
+            const rows = csvString.trim().split(/\r?\n/);
+            const header = rows[0].split(',');
+            const data = rows.slice(1).map(r => {
+                const values = r.split(',');
+                const obj = {};
+                header.forEach((h, i) => {
+                    obj[h] = values[i];
+                });
+                return obj;
+            });
+            const grouped = {};
+            data.forEach(record => {
+                const uid = record.user_id;
+                if (!grouped[uid]) grouped[uid] = [];
+                grouped[uid].push(record);
+            });
+            // Compute metrics per user
+            const summaries = [];
+            const categoryLabels = ['rent','utilities','insurance','food','transport','entertainment','misc','debt_payment'];
+            const categoryTotals = {};
+            for (const [uid, records] of Object.entries(grouped)) {
+                let savingsRates = [];
+                let debtToIncomeRatios = [];
+                let debtPaymentRatios = [];
+                const catTotals = {};
+                categoryLabels.forEach(c => catTotals[c] = 0);
+                records.forEach(rec => {
+                    const income = parseFloat(rec.income);
+                    let totalExp = 0;
+                    categoryLabels.forEach(cat => {
+                        const val = parseFloat(rec[cat]);
+                        totalExp += val;
+                        catTotals[cat] += val;
+                    });
+                    const savings = income - totalExp;
+                    savingsRates.push(savings / income);
+                    const debt = parseFloat(rec.credit_card_balance) + parseFloat(rec.loan_balance);
+                    debtToIncomeRatios.push(debt / income);
+                    debtPaymentRatios.push(parseFloat(rec.debt_payment) / income);
+                });
+                // determine most expensive category
+                const sortedCat = Object.entries(catTotals).sort((a,b) => b[1] - a[1]);
+                const mostExpensive = sortedCat[0][0];
+                summaries.push({
+                    user_id: uid,
+                    avgSavingsRate: average(savingsRates),
+                    avgDebtToIncome: average(debtToIncomeRatios),
+                    avgDebtPaymentRatio: average(debtPaymentRatios),
+                    mostExpensive: mostExpensive,
+                    catTotals: catTotals,
+                });
+                categoryTotals[uid] = catTotals;
+            }
+            renderTable(summaries);
+            renderChart(categoryTotals);
+        }
+
+        function average(arr) {
+            return arr.reduce((sum, x) => sum + x, 0) / arr.length;
+        }
+
+        function renderTable(summaries) {
+            const results = document.getElementById('results');
+            results.innerHTML = '';
+            // Build summary table
+            let tableHTML = '<table><thead><tr>' +
+                '<th>사용자</th><th>평균 저축률</th><th>평균 부채대비소득비율</th><th>부채상환비율</th><th>최대 지출 카테고리</th>' +
+                '</tr></thead><tbody>';
+            summaries.forEach(sum => {
+                tableHTML += `<tr>
+                    <td>${sum.user_id}</td>
+                    <td>${(sum.avgSavingsRate * 100).toFixed(1)}%</td>
+                    <td>${sum.avgDebtToIncome.toFixed(2)}</td>
+                    <td>${(sum.avgDebtPaymentRatio * 100).toFixed(1)}%</td>
+                    <td>${sum.mostExpensive}</td>
+                </tr>`;
+            });
+            tableHTML += '</tbody></table>';
+            results.insertAdjacentHTML('beforeend', tableHTML);
+            // Build narrative summaries
+            summaries.forEach(sum => {
+                const recs = [];
+                if (sum.avgSavingsRate < 0.2) {
+                    recs.push('저축률이 20% 미만입니다. 필요 지출을 조정하여 저축을 늘려보세요.');
+                }
+                if (sum.avgDebtToIncome > 3.0) {
+                    recs.push('총 부채가 월 소득 대비 3배 이상입니다. 부채 상환 계획을 세우고 추가 대출을 자제하세요.');
+                }
+                if (sum.avgDebtPaymentRatio > 0.3) {
+                    recs.push('부채 상환에 월소득의 30% 이상을 지출합니다. 재융자나 상환 조건 조정이 필요할 수 있습니다.');
+                }
+                if (['entertainment','misc'].includes(sum.mostExpensive)) {
+                    recs.push(`${sum.mostExpensive} 지출이 가장 큽니다. 여가/잡비 지출을 줄여보세요.`);
+                }
+                const narrative = [];
+                narrative.push(`<strong>${sum.user_id}</strong>의 평균 저축률은 ${(sum.avgSavingsRate*100).toFixed(1)}%, ` +
+                    `평균 부채 대비 소득 비율은 ${sum.avgDebtToIncome.toFixed(2)}, ` +
+                    `월 소득 대비 부채 상환 비율은 ${(sum.avgDebtPaymentRatio*100).toFixed(1)}%입니다.`);
+                narrative.push(`가장 많은 지출 카테고리는 <strong>${sum.mostExpensive}</strong> 입니다.`);
+                if (recs.length) {
+                    narrative.push('<strong>추천 조치:</strong>');
+                    recs.forEach(r => narrative.push('- ' + r));
+                }
+                const div = document.createElement('div');
+                div.className = 'narrative';
+                div.innerHTML = narrative.join('\n');
+                results.appendChild(div);
+            });
+        }
+
+        let chartInstance;
+        function renderChart(categoryTotals) {
+            const ctx = document.getElementById('expenseChart').getContext('2d');
+            const labels = Object.keys(categoryTotals);
+            const categories = ['rent','utilities','insurance','food','transport','entertainment','misc','debt_payment'];
+            const datasets = categories.map(cat => {
+                return {
+                    label: cat,
+                    data: labels.map(uid => categoryTotals[uid][cat]),
+                    backgroundColor: getColor(cat),
+                };
+            });
+            if (chartInstance) chartInstance.destroy();
+            chartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: datasets
+                },
+                options: {
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: '사용자별 평균 지출 카테고리 분석'
+                        },
+                        legend: {
+                            position: 'bottom'
+                        }
+                    },
+                    responsive: true,
+                    scales: {
+                        x: {
+                            stacked: true
+                        },
+                        y: {
+                            stacked: true,
+                            title: {
+                                display: true,
+                                text: '총 지출 (원)'
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function getColor(category) {
+            const colors = {
+                rent: '#4e79a7',
+                utilities: '#f28e2b',
+                insurance: '#e15759',
+                food: '#76b7b2',
+                transport: '#59a14f',
+                entertainment: '#edc948',
+                misc: '#af7aa1',
+                debt_payment: '#ff9da7'
+            };
+            return colors[category] || '#cccccc';
+        }
+    </script>
+</body>
+</html>
